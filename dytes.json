@@ -1,13 +1,15 @@
 {
   "name": "designsoft_lib",
   "uuid": "24056980-b315-417c-996b-41543931a8c6",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "designsoft_lib for soft management",
   "keywords": ["designsoft_lib", "management"],
   "author": "funxdata",
   "type": "design_soft",
-  "exports": {
-      "./target/release/designsoft.dll":"designsoft.dll",
-      "./docs/mcp.md":"mcp.md"
+  "platform-exports": {
+    "windows": {
+      "./target/release/designsoft.dll": "designsoft.dll",
+      "./docs/mcp.md": "mcp.md"
+    }
   }
 }
