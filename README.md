@@ -2,7 +2,7 @@
 
 查询、检测并启动本机安装的 Windows 设计软件（Illustrator、Photoshop、CorelDRAW、AutoCAD 等）。
 
-本库编译为动态库（`cdylib`），通过 C ABI 提供三个 JSON 接口，供宿主系统加载调用；另提供基于 `cdrsdk` 的 CorelDRAW COM 封装和线上 `design_soft` 包管理（Rust API，当前未导出为 FFI）。
+本库编译为动态库（`cdylib`），通过 C ABI 提供四个 JSON 接口，供宿主系统加载调用；另提供基于 `cdrsdk` 的 CorelDRAW COM 封装和线上 `design_soft` 包管理（Rust API，当前未导出为 FFI）。
 
 ## 功能
 
@@ -11,6 +11,7 @@
 | `post_info` | 按关键字列出已安装软件的名称、版本与安装路径 |
 | `post_start` | 启动指定软件（可指定版本），已在运行时直接返回成功；按路由表选择 COM、dytes 安装包或本地 exe 启动 |
 | `post_status` | 查询软件状态：`已启动` / `已安装但未启动` |
+| `post_open` | 按文件路径通过对应软件的 COM 接口打开设计文件（当前 CorelDRAW `OpenDocument`）；不走子进程 |
 
 数据来源为注册表 `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` 的 64 位、32 位与当前用户三个视图；版本号优先取 MSI 的 `ProductVersion`，其次取 `DisplayVersion`。
 
@@ -41,6 +42,16 @@ AppEntry {
   包内同时提供 GUI 与 CLI 时，默认启动 GUI，可用 `entry = "cli"` 启动命令行入口；
 - 未命中路由表的关键字仍按 `Installed` 处理，任意已安装软件都可以启动。
 
+## 发布类型与部署位置
+
+本包是 `design_plugins`（设计插件），不是 `design_soft`（设计软件本体）：
+
+- 发布名 `designsoft_lib`，构建产物 `target/release/designsoft.dll` 发布时重命名为
+  `designsoft_lib.dll`；
+- 由 dytes 安装到 `plugins/designsoft_lib/designsoft_lib.dll`；
+- 旧 `designsoft`（sys）包与 `libary/designsoft.dll` 仍可并存，`designsoft_lib`
+  不再部署到 `designsoft` 目录。
+
 ## CorelDRAW COM 接口（Rust API）
 
 `utils::cdr` 基于 [`cdrsdk`](https://docs.rs/cdrsdk) 的 COM late-binding 接口，用于打开 CorelDRAW 应用对象、查询状态和关闭，**当前不通过 FFI 导出**。
@@ -59,6 +70,10 @@ let session = CdrSession::open(None)?;
 let info = session.info();          // version / program_path / document_count ...
 let app = session.application();    // 继续使用 cdrsdk 的文档、图层、图形接口
 drop(session);
+
+// 通过 COM 打开指定设计文件（OpenDocument），不走子进程
+let info = cdr::open_document("D:/work/263.cdr", None)?;
+println!("{info:?}");
 
 // 状态：只查询，不会启动 CorelDRAW
 let status = cdr::status(None)?;
@@ -155,7 +170,8 @@ cargo fmt --check
 | `400101` | 入参不是合法的 UTF-8 |
 | `400102` | 入参不是合法 JSON 或字段不匹配 |
 | `400103` | `keyword` 为空 |
-| `500200` | 查询或启动软件失败 |
+| `400104` | `path` 为空（`post_open`） |
+| `500200` | 查询、启动软件或打开文件失败 |
 
 ### `post_info`
 
@@ -204,6 +220,40 @@ cargo fmt --check
 `OpenMethod::Package`（如 VectorCraft）只检查本地 `apps/<name>/dytes.json` 与进程：
 未安装或文件缺失时返回 `500200`；其余软件按注册表安装信息检测。
 
+### `post_open`
+
+通过设计软件的 COM 接口打开本地文件，不启动子进程、不交给系统默认关联程序。
+
+请求：
+
+```json
+{ "path": "D:/work/263.cdr", "keyword": "coreldraw", "version": "26" }
+```
+
+- `path`（必填）：本机存在的文件路径；
+- `keyword`（可选）：省略时按扩展名推断（`cdr` → `coreldraw`、`psd` → `photoshop`、
+  `ai` → `illustrator`、`indd` → `indesign`、`dwg`/`dxf` → `autocad`）；
+- `version`（可选）：软件版本 / 主版本号；
+- 当前仅 CorelDRAW 提供 COM 文档接口（`cdrsdk` 的 `OpenDocument`）；其它软件返回
+  `500200` 并说明不支持 COM 打开，**不会退化为启动进程**。
+
+成功响应（`msg = "opened"`）：
+
+```json
+{
+  "code": 200,
+  "msg": "opened",
+  "data": {
+    "path": "D:/work/263.cdr",
+    "keyword": "coreldraw",
+    "software": "CorelDRAW",
+    "version": "26.1.0.143",
+    "version_major": 26,
+    "document_count": 2
+  }
+}
+```
+
 ## 目录结构
 
 ```
@@ -212,6 +262,7 @@ src/
   ffi/
     common.rs         入参解析与校验
     info.rs           post_info
+    open.rs           post_open
     start.rs          post_start
     status.rs         post_status
   utils/

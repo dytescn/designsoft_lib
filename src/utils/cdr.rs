@@ -197,6 +197,31 @@ pub fn open_software(version: Option<&str>) -> Result<CdrAppInfo, String> {
     Ok(session.info())
 }
 
+/// 通过 COM 打开指定设计文件（`IvgApplication::OpenDocument`）。
+///
+/// 与 [`open_software`] 一致会把主窗口显示并置前；文件路径必须是本机存在的文件。
+/// 不通过子进程或系统默认关联程序打开，只走 CorelDRAW COM 接口。
+pub fn open_document(path: &str, version: Option<&str>) -> Result<CdrAppInfo, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("文件路径为空".to_string());
+    }
+    if !Path::new(path).is_file() {
+        return Err(format!("文件不存在: {path}"));
+    }
+
+    let session = CdrSession::open(version)?;
+    let exe_name = session.exe_name();
+    session.set_visible(true);
+
+    if !session.application().open_document(path.to_string()) {
+        return Err(format!("CorelDRAW COM OpenDocument 调用失败: {path}"));
+    }
+
+    bring_windows_to_front(&exe_name, WINDOW_FOREGROUND_TIMEOUT);
+    Ok(session.info())
+}
+
 /// 查询 CorelDRAW 状态，不会启动 CorelDRAW。
 ///
 /// 进程未运行时返回 `running = false`，此时不会进行 COM 绑定。

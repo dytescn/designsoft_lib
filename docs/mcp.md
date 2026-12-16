@@ -1,16 +1,16 @@
 # designsoft_lib MCP 服务文档
 
-> 状态：接口文档（对应 `designsoft_lib` 1.0.2 的 FFI）
-> 更新日期：2026-10-28
+> 状态：接口文档（对应 `designsoft_lib` 1.0.9 的 FFI）
+> 更新日期：2026-12-15
 > 适用平台：Windows 10/11 x64
 > 打包产物：`target/release/designsoft.dll`
-> 底层接口：`post_info` / `post_start` / `post_status`
+> 底层接口：`post_info` / `post_start` / `post_status` / `post_open`
 
 本文档描述如何把 `designsoft_lib` 封装成 MCP（Model Context Protocol）服务：
 工具名称、输入输出结构、错误语义、资源与实现注意事项。MCP server 本身由宿主
 实现（Rust / C# / Node 均可），底层通过 FFI 调用 `designsoft.dll`。
 
-`designsoft_lib` 只负责“发现、启动、查询本机设计软件”这三件事，不包含任何
+`designsoft_lib` 只负责“发现、启动、查询本机设计软件，以及通过 COM 打开设计文件”这四件事，不包含任何
 具体应用的功能实现。本文档不绑定具体软件清单：实际能启动什么，由本机安装情况
 和部署方的包索引决定。
 
@@ -18,22 +18,24 @@
 
 ## 1. 概述
 
-`designsoft_lib` 提供三个能力：
+`designsoft_lib` 提供四个能力：
 
 1. **发现**本机已安装的设计软件（注册表 Uninstall 键）；
 2. **打开**软件，按以下顺序选择打开方式：
    - COM 接口（当前为 CorelDRAW，基于 `cdrsdk`）；
    - 托管包（按部署方发布的包索引下载到本地后启动）；
    - 本地 exe（按注册表安装信息启动，默认方式）；
-3. **查询状态**（已启动 / 已安装但未启动）。
+3. **查询状态**（已启动 / 已安装但未启动）；
+4. **打开文件**（`post_open`）：按路径通过对应软件的 COM 接口打开设计文件（当前 CorelDRAW）。
 
-MCP 服务把它们映射为三个工具：
+MCP 服务把它们映射为四个工具：
 
 | 工具 | 对应 FFI | 读/写 | 幂等 | 主要副作用 |
 | --- | --- | --- | --- | --- |
 | `design_software_list` | `post_info` | 只读 | 是 | 无 |
 | `design_software_start` | `post_start` | 写 | 是（已运行直接成功） | 启动进程；首次可能下载托管包 |
 | `design_software_status` | `post_status` | 只读 | 是 | 无（不启动软件） |
+| `design_software_open` | `post_open` | 写 | 是 | 通过 COM 打开文件（必要时启动 CorelDRAW 并置前窗口） |
 
 推荐 MCP 能力声明：
 
@@ -43,7 +45,7 @@ MCP 服务把它们映射为三个工具：
     "tools": { "listChanged": false },
     "resources": { "subscribe": false, "listChanged": false }
   },
-  "serverInfo": { "name": "designsoft_lib", "version": "1.0.2" }
+  "serverInfo": { "name": "designsoft_lib", "version": "1.0.8" }
 }
 ```
 
@@ -51,16 +53,16 @@ MCP 服务把它们映射为三个工具：
 
 ## 2. 打包产物与运行环境
 
-`designsoft_lib` 以单个动态库发布，宿主加载后即可获得三个 C ABI 接口，
+`designsoft_lib` 以单个动态库发布，宿主加载后即可获得四个 C ABI 接口，
 不需要额外的运行时文件。
 
 | 项目 | 值 |
 | --- | --- |
 | 发布名 | `designsoft_lib` |
-| 版本 | `1.0.2` |
-| 包类型 | `design_soft` |
-| 打包产物 | `target/release/designsoft.dll` |
-| 导出符号 | `post_info`、`post_start`、`post_status` |
+| 版本 | `1.0.9` |
+| 包类型 | `design_plugins`（设计插件，安装到 `plugins/designsoft_lib/`） |
+| 打包产物 | `target/release/designsoft.dll` → 发布为 `designsoft_lib.dll` |
+| 导出符号 | `post_info`、`post_start`、`post_status`、`post_open` |
 | crate 名 | `designsoft`（`cdylib` + `rlib`） |
 | 平台 | 仅 Windows；非 Windows 编译为空 rlib |
 
@@ -112,7 +114,8 @@ MCP 服务把它们映射为三个工具：
 | `400101` | 入参不是合法 UTF-8 | 编码错误 |
 | `400102` | 入参不是合法 JSON、字段不匹配或 `entry` 非法 | 缺少 `keyword`、类型错误、`entry` 不是 `gui`/`cli` |
 | `400103` | `keyword` 为空 | 传了空字符串 |
-| `500200` | 查询、启动或状态检测失败 | 软件未安装、版本不存在、下载失败 |
+| `400104` | `path` 为空（`post_open`） | 传了空路径 |
+| `500200` | 查询、启动、状态检测或打开文件失败 | 软件未安装、版本不存在、下载失败、COM 不支持 |
 
 MCP 映射建议：
 
@@ -495,6 +498,100 @@ MCP 映射建议：
 
 ---
 
+### 4.4 `design_software_open`
+
+**描述**
+
+> 通过设计软件的 COM 接口打开本地设计文件（当前 CorelDRAW 的 `OpenDocument`）。
+> 不会启动子进程或交给系统默认关联程序；未运行 CorelDRAW 时会先通过 COM 启动
+> 并显示窗口，再把主窗口置前。可选 `keyword`；省略时按扩展名推断。
+
+**输入 Schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "本机存在的设计文件路径",
+      "minLength": 1
+    },
+    "keyword": {
+      "type": "string",
+      "description": "可选。软件关键字，例如 coreldraw；省略时按扩展名推断"
+    },
+    "version": {
+      "type": "string",
+      "description": "可选。完整版本号或主版本号"
+    }
+  },
+  "required": ["path"],
+  "additionalProperties": false
+}
+```
+
+扩展名推断：`cdr` → `coreldraw`、`psd` → `photoshop`、`ai` → `illustrator`、
+`indd` → `indesign`、`dwg` / `dxf` → `autocad`。
+
+**输出 Schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "code": { "type": "integer" },
+    "msg": { "type": "string" },
+    "data": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string" },
+        "keyword": { "type": "string" },
+        "software": { "type": "string" },
+        "version": { "type": ["string", "null"] },
+        "version_major": { "type": ["integer", "null"] },
+        "document_count": { "type": ["integer", "null"] }
+      },
+      "required": ["path", "keyword", "software"]
+    }
+  },
+  "required": ["code", "msg", "data"]
+}
+```
+
+**示例**
+
+请求：
+
+```json
+{ "path": "D:/work/263.cdr" }
+```
+
+响应：
+
+```json
+{
+  "code": 200,
+  "msg": "opened",
+  "data": {
+    "path": "D:/work/263.cdr",
+    "keyword": "coreldraw",
+    "software": "CorelDRAW",
+    "version": "26.1.0.143",
+    "version_major": 26,
+    "document_count": 2
+  }
+}
+```
+
+错误：
+
+- `400104`：`path` 为空；
+- `500200`：文件不存在、无法推断软件、`keyword` 对应的软件尚不支持 COM 打开
+  （不会退化为启动进程），或 CorelDRAW COM `OpenDocument` 调用失败。
+
+---
+
 ## 5. 软件目录与关键字
 
 本库不内置固定软件清单：任何已安装软件都可以用其名称关键字查询和启动。
@@ -527,6 +624,9 @@ MCP 映射建议：
 
 关键字匹配规则：去掉首尾空白后转小写，做**包含匹配**；同一关键字命中多个路由时
 按库内顺序取第一个。未命中的关键字仍按本地 exe 处理，因此不需要预先登记。
+
+`design_software_open` 在省略 `keyword` 时按文件扩展名推断（见 §4.4），但只有命中
+COM 路由（当前 CorelDRAW）才会真正通过 COM 打开，其它软件返回 `500200`。
 
 ---
 
@@ -612,6 +712,7 @@ C 签名：
 int post_info(const char *json_in, char *json_out);
 int post_start(const char *json_in, char *json_out);
 int post_status(const char *json_in, char *json_out);
+int post_open(const char *json_in, char *json_out);
 ```
 
 Rust 示例（`libloading`）：
@@ -634,7 +735,7 @@ println!("{response}");
 ```
 
 也可以让 MCP server 直接依赖本 crate（`rlib`），调用
-`post_info` / `post_start` / `post_status`，省去动态加载。
+`post_info` / `post_start` / `post_status` / `post_open`，省去动态加载。
 
 ### 8.2 缓冲区
 
@@ -644,7 +745,7 @@ println!("{response}");
 
 ### 8.3 线程与 COM
 
-- `post_start` 对 CorelDRAW 会在**调用线程**初始化 STA 并释放；
+- `post_start` / `post_open` 对 CorelDRAW 会在**调用线程**初始化 STA 并释放；
 - 不要在异步任务之间传递 COM 对象；每次工具调用在固定线程内完成即可；
 - 若 MCP server 使用 tokio，建议用 `spawn_blocking` 包住 FFI 调用，避免阻塞
   reactor；不要在 `spawn_blocking` 之外复用 CorelDRAW 相关状态。
@@ -656,6 +757,7 @@ println!("{response}");
 | `design_software_list` | 10 s | 注册表遍历，通常 < 1 s |
 | `design_software_status` | 10 s | 进程枚举，通常 < 1 s |
 | `design_software_start` | 60–180 s | 首次下载托管包可能较大；COM 启动等待窗口 |
+| `design_software_open` | 30–60 s | COM 打开文档；CorelDRAW 未运行时等待启动 |
 
 MCP 本身没有取消机制时，超时后不要重复调用 `start`，以免并发下载；先调用
 `status` 确认。
@@ -694,9 +796,9 @@ MCP 本身没有取消机制时，超时后不要重复调用 `start`，以免�
 | 项目 | 值 |
 | --- | --- |
 | 发布名 | `designsoft_lib` |
-| crate / DLL 版本 | `1.0.2` |
-| 打包产物 | `target/release/designsoft.dll` |
-| FFI 接口 | `post_info`、`post_start`、`post_status` |
+| crate / DLL 版本 | `1.0.9` |
+| 打包产物 | `target/release/designsoft.dll`（发布为 `designsoft_lib.dll`，安装到 `plugins/designsoft_lib/`） |
+| FFI 接口 | `post_info`、`post_start`、`post_status`、`post_open` |
 | 输出缓冲区契约 | 64 KiB，含结尾 NUL |
 | MCP 协议 | 2025-06-18（stdio），工具/资源结构向下兼容 |
 | 平台 | 仅 Windows；非 Windows 编译为空 rlib |
@@ -772,7 +874,52 @@ MCP 本身没有取消机制时，超时后不要重复调用 `start`，以免�
         "required": ["keyword"],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "design_software_open",
+      "description": "通过设计软件 COM 接口打开本地设计文件（当前 CorelDRAW OpenDocument）；不使用子进程。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "description": "本机设计文件路径" },
+          "keyword": { "type": "string", "description": "可选软件关键字，例如 coreldraw" },
+          "version": { "type": "string", "description": "可选版本号或主版本号" }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      }
     }
   ]
 }
 ```
+
+---
+
+## 13. 插件规范与统一 MCP 约定
+
+- 工具命名与 FFI 映射固定：
+  `design_software_list` → `post_info`、`design_software_start` → `post_start`、
+  `design_software_status` → `post_status`、`design_software_open` → `post_open`；
+  发布类型为 `design_plugins`，安装到 `plugins/designsoft_lib/designsoft_lib.dll`，不再作为
+  `design_soft` 放进 `apps/` 或旧 `designsoft` 目录；
+- 插件包内的 `mcp.json` 声明遵守
+  [`designplugin_lib` 的 MCP 能力规范](../../designplugin_lib/docs/plugin-spec/mcp-json.md)：
+  `name` / `uuid` / `ffi_symbol`（写实际导出符号，如 `post_start`）/ `title` /
+  `description` / `inputSchema` / `outputSchema` / `inputExample` / `outputExample` /
+  `use_ai`；`inputSchema` / `outputSchema` 必须是 JSON Schema 对象，`description` 必须
+  写明启动软件 / 下载托管包等副作用；
+- 插件与页面只通过 `designsoft_lib` 的 MCP 工具查询 / 启动设计软件，不直接读取注册表或
+  拉起进程；项目 / 设计文件 / 版本管理走
+  [`workspace_lib` 的 MCP 规范](../../workspace_lib/docs/mcp.md)；
+- MCP server 统一把 `{code,data,msg}` 映射为 `content` + `structuredContent` +
+  `isError`：`code=200` 为成功（含 `msg="not_found"` 的空列表），其余 `isError=true`
+  （文本用 `msg`）；FFI `-1` / `-2` 视为 server 内部错误；
+- 超时：`design_software_list` / `design_software_status` 10 秒量级；
+  `design_software_start` 建议 ≥ 60 秒（可能下载托管包 / 启动 CorelDRAW COM）；
+- 安全：`design_software_start` 会启动本机进程或下载执行托管包，属于高风险工具，
+  `description` 需标注副作用，建议按宿主策略要求确认；工具输出不得泄露 S3 凭证；
+- 相关规范：
+  [`workspace_lib` 插件规范 / 项目管理](../../workspace_lib/docs/mcp.md)、
+  [`info_lib`（即 `setting_lib`）MCP 规范](../../info_lib/docs/mcp.md)、
+  [`material_lib` MCP 规范](../../material_lib/docs/mcp.md)。
+

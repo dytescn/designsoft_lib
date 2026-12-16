@@ -107,7 +107,7 @@ impl LocalPackage {
         let exe = gui
             .clone()
             .or_else(|| cli.clone())
-            .ok_or_else(|| format!("包 '{name}' 没有导出可执行文件（.exe）"))?;
+            .ok_or_else(|| format!("包 '{name}' 没有导出可执行文件（.exe / .bin / .app）"))?;
 
         Ok(Self {
             version: manifest.version.clone(),
@@ -335,13 +335,19 @@ fn select_exports<'a>(
     }
 }
 
-/// 按文件名区分 GUI 与 CLI：`<name>-cli.exe` 为 CLI，其余 `.exe` 为 GUI。
+/// 按文件名区分 GUI 与 CLI：`<name>-cli.exe` / `.bin` / `.app` 为 CLI，其余为 GUI。
 fn classify_entry(file: &str) -> Entry {
-    if file.to_ascii_lowercase().ends_with("-cli.exe") {
+    let lower = file.to_ascii_lowercase();
+    if lower.ends_with("-cli.exe") || lower.ends_with("-cli.bin") || lower.ends_with("-cli.app") {
         Entry::Cli
     } else {
         Entry::Gui
     }
+}
+
+fn is_executable_name(file: &str) -> bool {
+    let lower = file.to_ascii_lowercase();
+    lower.ends_with(".exe") || lower.ends_with(".bin") || lower.ends_with(".app")
 }
 
 /// 从导出表中选择 GUI 与 CLI 入口；按文件名排序，保证结果稳定。
@@ -350,7 +356,7 @@ fn select_entries(exports: &HashMap<String, String>) -> (Option<String>, Option<
     let mut cli = None;
     let mut files: Vec<&String> = exports
         .values()
-        .filter(|dest| dest.to_ascii_lowercase().ends_with(".exe"))
+        .filter(|dest| is_executable_name(dest))
         .collect();
     files.sort();
 
@@ -412,8 +418,22 @@ mod tests {
     }
 
     #[test]
-    fn cli_only_package_uses_cli_entry() {
-        let exports = HashMap::from([("demo-cli.exe".to_string(), "demo-cli.exe".to_string())]);
+    fn selects_linux_and_macos_entries() {
+        let exports = HashMap::from([
+            ("./demo.bin".to_string(), "demo.bin".to_string()),
+            ("./demo-cli.app".to_string(), "demo-cli.app".to_string()),
+        ]);
+        assert_eq!(
+            select_entries(&exports),
+            (
+                Some("demo.bin".to_string()),
+                Some("demo-cli.app".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn cli_only_package_uses_cli_entry() {        let exports = HashMap::from([("demo-cli.exe".to_string(), "demo-cli.exe".to_string())]);
         assert_eq!(
             select_entries(&exports),
             (None, Some("demo-cli.exe".to_string()))

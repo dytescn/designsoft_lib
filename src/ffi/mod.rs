@@ -1,5 +1,6 @@
 pub mod common;
 pub mod info;
+pub mod open;
 pub mod start;
 pub mod status;
 
@@ -16,6 +17,8 @@ pub mod codes {
     pub const INVALID_INPUT_JSON: i32 = 400102;
     /// `keyword` 为空。
     pub const EMPTY_KEYWORD: i32 = 400103;
-    /// 查询或启动软件失败。
+    /// `path` 为空。
+    pub const EMPTY_PATH: i32 = 400104;
+    /// 查询、启动或打开文件失败。
     pub const OPERATION_FAILED: i32 = 500200;
 }
