@@ -1,6 +1,6 @@
 # designsoft_lib MCP 服务文档
 
-> 状态：接口文档（对应 `designsoft_lib` 1.0.9 的 FFI）
+> 状态：接口文档（对应 `designsoft_lib` 1.0.10 的 FFI）
 > 更新日期：2026-12-15
 > 适用平台：Windows 10/11 x64
 > 打包产物：`target/release/designsoft.dll`
@@ -59,7 +59,7 @@ MCP 服务把它们映射为四个工具：
 | 项目 | 值 |
 | --- | --- |
 | 发布名 | `designsoft_lib` |
-| 版本 | `1.0.9` |
+| 版本 | `1.0.10` |
 | 包类型 | `design_plugins`（设计插件，安装到 `plugins/designsoft_lib/`） |
 | 打包产物 | `target/release/designsoft.dll` → 发布为 `designsoft_lib.dll` |
 | 导出符号 | `post_info`、`post_start`、`post_status`、`post_open` |
@@ -796,7 +796,7 @@ MCP 本身没有取消机制时，超时后不要重复调用 `start`，以免�
 | 项目 | 值 |
 | --- | --- |
 | 发布名 | `designsoft_lib` |
-| crate / DLL 版本 | `1.0.9` |
+| crate / DLL 版本 | `1.0.10` |
 | 打包产物 | `target/release/designsoft.dll`（发布为 `designsoft_lib.dll`，安装到 `plugins/designsoft_lib/`） |
 | FFI 接口 | `post_info`、`post_start`、`post_status`、`post_open` |
 | 输出缓冲区契约 | 64 KiB，含结尾 NUL |

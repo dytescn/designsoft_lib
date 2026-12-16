@@ -1,7 +1,7 @@
 {
   "name": "designsoft_lib",
   "uuid": "24056980-b315-417c-996b-41543931a8c6",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "designsoft_lib for soft management",
   "keywords": [
     "designsoft_lib",
@@ -9,6 +9,9 @@
   ],
   "author": "funxdata",
   "type": "design_plugins",
+  "plugins_type": "sys_plugins",
+  "target": "common",
+  "use_ai": 0,
   "platform-exports": {
     "windows": {
       "./target/release/designsoft.dll": "designsoft_lib.dll",
