@@ -11,7 +11,7 @@
 | `post_info` | 按关键字列出已安装软件的名称、版本与安装路径 |
 | `post_start` | 启动指定软件（可指定版本），已在运行时直接返回成功；按路由表选择 COM、dytes 安装包或本地 exe 启动 |
 | `post_status` | 查询软件状态：`已启动` / `已安装但未启动` |
-| `post_open` | 按文件路径通过对应软件的 COM 接口打开设计文件（当前 CorelDRAW `OpenDocument`）；不走子进程 |
+| `post_open` | 打开本地设计文件：CorelDRAW 走 COM `OpenDocument`；ArtCraft 系便携包启动 GUI 并传入文件路径；其它已安装软件按注册表 exe 启动并传入文件路径 |
 
 数据来源为注册表 `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` 的 64 位、32 位与当前用户三个视图；版本号优先取 MSI 的 `ProductVersion`，其次取 `DisplayVersion`。
 
@@ -24,7 +24,7 @@
 | 软件 | 关键字（小写包含匹配） | 打开方式 |
 | --- | --- | --- |
 | CorelDRAW | `coreldraw`、`corel draw` | `OpenMethod::Com` → `utils::cdr` |
-| CadCraft / DesignCraft / EffectCraft / FilmCraft / LightCraft / PDFCraft / VectorCraft | 软件名（如 `cadcraft`、`vectorcraft`） | `OpenMethod::Package("<包名>")` → `utils::pkg` |
+| CadCraft / DeckCraft / DesignCraft / EffectCraft / FilmCraft / LightCraft / PDFCraft / PhotoCraft / VectorCraft | 软件名（如 `cadcraft`、`deckcraft`、`vectorcraft`） | `OpenMethod::Package("<包名>")` → `utils::pkg` |
 | 其余常见设计软件 | `illustrator`、`photoshop`、`indesign`、`autocad`、`3ds max`、`blender`、`sketchup`、`affinity designer/photo/publisher`、`cinema 4d`、`solidworks` | `OpenMethod::Installed` → 注册表 + 本地 exe |
 
 新增软件时只改数组，不需要改 `post_start`：
@@ -146,7 +146,7 @@ cargo fmt --check
 ### 通用约定
 
 - 入参 `json_in`：以 NUL 结尾的 UTF-8 JSON 字符串。
-- 出参 `json_out`：调用方分配的缓冲区，容量至少 **64 KiB**（`OUTPUT_BUFFER_CAPACITY`，含结尾 NUL）。
+- 出参 `json_out`：调用方分配的缓冲区，容量至少 **1 MiB**（`OUTPUT_BUFFER_CAPACITY`，含结尾 NUL）。
 - 返回值是「写入结果」，不是业务结果：
 
   | 返回值 | 含义 |
@@ -222,7 +222,13 @@ cargo fmt --check
 
 ### `post_open`
 
-通过设计软件的 COM 接口打开本地文件，不启动子进程、不交给系统默认关联程序。
+打开本地设计文件：按软件路由选择以下方式：
+
+- **CorelDRAW**：通过 COM `OpenDocument` 打开并置前窗口（不启动子进程）；
+- **便携 `design_soft` 包**（CadCraft / DeckCraft / DesignCraft / EffectCraft / FilmCraft /
+  LightCraft / PDFCraft / PhotoCraft / VectorCraft）：由 `dytes install design-soft`
+  确保安装后启动 GUI 入口，并把本地文件路径作为参数传给软件；
+- **其它已安装软件**：按注册表安装信息启动本地 exe 并传入文件路径。
 
 请求：
 
@@ -232,10 +238,11 @@ cargo fmt --check
 
 - `path`（必填）：本机存在的文件路径；
 - `keyword`（可选）：省略时按扩展名推断（`cdr` → `coreldraw`、`psd` → `photoshop`、
-  `ai` → `illustrator`、`indd` → `indesign`、`dwg`/`dxf` → `autocad`）；
+  `ai` → `illustrator`、`indd` → `indesign`、`dwg`/`dxf` → `autocad`；
+  `deckcraft`/`pptx` → `deckcraft`、`designcraft` → `designcraft`、`ecproj` → `effectcraft`、
+  `fcproj` → `filmcraft`、`pcraft` → `photocraft`、`pdf` → `pdfcraft`、`svg` → `vectorcraft`）；
 - `version`（可选）：软件版本 / 主版本号；
-- 当前仅 CorelDRAW 提供 COM 文档接口（`cdrsdk` 的 `OpenDocument`）；其它软件返回
-  `500200` 并说明不支持 COM 打开，**不会退化为启动进程**。
+- 便携包与已安装软件会把文件路径传给入口，由软件自行打开（不改用系统默认关联程序）。
 
 成功响应（`msg = "opened"`）：
 

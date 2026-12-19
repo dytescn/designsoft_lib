@@ -49,6 +49,11 @@ pub const APPS: &[AppEntry] = &[
         open: OpenMethod::Package("cadcraft"),
     },
     AppEntry {
+        name: "DeckCraft",
+        aliases: &["deckcraft"],
+        open: OpenMethod::Package("deckcraft"),
+    },
+    AppEntry {
         name: "DesignCraft",
         aliases: &["designcraft"],
         open: OpenMethod::Package("designcraft"),
@@ -72,6 +77,11 @@ pub const APPS: &[AppEntry] = &[
         name: "PDFCraft",
         aliases: &["pdfcraft"],
         open: OpenMethod::Package("pdfcraft"),
+    },
+    AppEntry {
+        name: "PhotoCraft",
+        aliases: &["photocraft"],
+        open: OpenMethod::Package("photocraft"),
     },
     AppEntry {
         name: "VectorCraft",
@@ -189,21 +199,27 @@ mod tests {
     fn craft_suite_uses_packages() {
         for name in [
             "cadcraft",
+            "deckcraft",
             "designcraft",
             "effectcraft",
             "filmcraft",
             "lightcraft",
             "pdfcraft",
+            "photocraft",
+            "vectorcraft",
         ] {
             assert_eq!(
                 open_of(name),
                 Some(OpenMethod::Package(match name {
                     "cadcraft" => "cadcraft",
+                    "deckcraft" => "deckcraft",
                     "designcraft" => "designcraft",
                     "effectcraft" => "effectcraft",
                     "filmcraft" => "filmcraft",
                     "lightcraft" => "lightcraft",
                     "pdfcraft" => "pdfcraft",
+                    "photocraft" => "photocraft",
+                    "vectorcraft" => "vectorcraft",
                     _ => unreachable!(),
                 })),
                 "{name} 应路由到线上包"

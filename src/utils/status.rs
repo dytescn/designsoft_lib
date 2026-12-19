@@ -1,7 +1,7 @@
 //! 软件运行状态检测与启动。
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use windows::core::{Error, HRESULT};
 use windows::Win32::Foundation::CloseHandle;
@@ -258,6 +258,38 @@ pub fn launch_software_with_version(keyword: &str, version: Option<&str>) -> Res
     if let Some(dir) = working_dir {
         command.current_dir(dir);
     }
+    command.spawn().map_err(|e| format!("启动失败: {e}"))?;
+
+    Ok(())
+}
+
+/// 启动匹配的软件并把本地文件路径作为参数传给它（用于 `post_open`）。
+pub fn launch_software_with_file(
+    keyword: &str,
+    version: Option<&str>,
+    file: &str,
+) -> Result<(), String> {
+    let (display_name, _) = resolve_software(keyword, version)?;
+    let exe_path = find_executable_path(&display_name)?;
+
+    let path = Path::new(&exe_path);
+    if !path.exists() || !is_valid_exe_path(path) {
+        return Err(format!("可执行文件无效或不存在: {exe_path}"));
+    }
+
+    let working_dir = find_software_by_name(&display_name)
+        .and_then(|software| software.install_path())
+        .or_else(|| path.parent().map(|p| p.to_string_lossy().into_owned()));
+
+    let mut command = Command::new(&exe_path);
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    command.arg(file);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     command.spawn().map_err(|e| format!("启动失败: {e}"))?;
 
     Ok(())

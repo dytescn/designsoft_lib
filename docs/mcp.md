@@ -1,6 +1,6 @@
 # designsoft_lib MCP 服务文档
 
-> 状态：接口文档（对应 `designsoft_lib` 1.0.10 的 FFI）
+> 状态：接口文档（对应 `designsoft_lib` 1.0.11 的 FFI）
 > 更新日期：2026-12-15
 > 适用平台：Windows 10/11 x64
 > 打包产物：`target/release/designsoft.dll`
@@ -10,7 +10,7 @@
 工具名称、输入输出结构、错误语义、资源与实现注意事项。MCP server 本身由宿主
 实现（Rust / C# / Node 均可），底层通过 FFI 调用 `designsoft.dll`。
 
-`designsoft_lib` 只负责“发现、启动、查询本机设计软件，以及通过 COM 打开设计文件”这四件事，不包含任何
+`designsoft_lib` 只负责“发现、启动、查询本机设计软件，以及打开设计文件”这四件事，不包含任何
 具体应用的功能实现。本文档不绑定具体软件清单：实际能启动什么，由本机安装情况
 和部署方的包索引决定。
 
@@ -26,7 +26,7 @@
    - 托管包（按部署方发布的包索引下载到本地后启动）；
    - 本地 exe（按注册表安装信息启动，默认方式）；
 3. **查询状态**（已启动 / 已安装但未启动）；
-4. **打开文件**（`post_open`）：按路径通过对应软件的 COM 接口打开设计文件（当前 CorelDRAW）。
+4. **打开文件**（`post_open`）：按路径打开设计文件；CorelDRAW 走 COM，ArtCraft 系便携包启动 GUI 并传入文件路径，其它已安装软件启动本地 exe 并传入文件路径。
 
 MCP 服务把它们映射为四个工具：
 
@@ -35,7 +35,7 @@ MCP 服务把它们映射为四个工具：
 | `design_software_list` | `post_info` | 只读 | 是 | 无 |
 | `design_software_start` | `post_start` | 写 | 是（已运行直接成功） | 启动进程；首次可能下载托管包 |
 | `design_software_status` | `post_status` | 只读 | 是 | 无（不启动软件） |
-| `design_software_open` | `post_open` | 写 | 是 | 通过 COM 打开文件（必要时启动 CorelDRAW 并置前窗口） |
+| `design_software_open` | `post_open` | 写 | 是 | 打开文件（CorelDRAW COM / 便携包或本地 exe 带文件路径启动） |
 
 推荐 MCP 能力声明：
 
@@ -59,7 +59,7 @@ MCP 服务把它们映射为四个工具：
 | 项目 | 值 |
 | --- | --- |
 | 发布名 | `designsoft_lib` |
-| 版本 | `1.0.10` |
+| 版本 | `1.0.11` |
 | 包类型 | `design_plugins`（设计插件，安装到 `plugins/designsoft_lib/`） |
 | 打包产物 | `target/release/designsoft.dll` → 发布为 `designsoft_lib.dll` |
 | 导出符号 | `post_info`、`post_start`、`post_status`、`post_open` |
@@ -77,7 +77,7 @@ MCP 服务把它们映射为四个工具：
 | 线程 | 调用线程会做 COM STA 初始化（CorelDRAW），不要把相关会话跨线程传递 |
 | 超时 | `design_software_start` 建议 ≥ 60 秒（下载大包或等待应用窗口） |
 
-> `designsoft.dll` 每个接口的输出缓冲区至少 **64 KiB**（`OUTPUT_BUFFER_CAPACITY`，
+> `designsoft.dll` 每个接口的输出缓冲区至少 **1 MiB**（`OUTPUT_BUFFER_CAPACITY`，
 > 含结尾 NUL）。缓冲区不足时 FFI 返回 `-2`，MCP server 应扩容后重试或报内部错误。
 
 ---
@@ -502,9 +502,9 @@ MCP 映射建议：
 
 **描述**
 
-> 通过设计软件的 COM 接口打开本地设计文件（当前 CorelDRAW 的 `OpenDocument`）。
-> 不会启动子进程或交给系统默认关联程序；未运行 CorelDRAW 时会先通过 COM 启动
-> 并显示窗口，再把主窗口置前。可选 `keyword`；省略时按扩展名推断。
+> 打开本地设计文件。CorelDRAW 通过 COM `OpenDocument` 打开并置前窗口；命中便携
+> `design_soft` 包路由（ArtCraft 系）时由 dytes 确保安装后启动 GUI 入口并传入文件路径；
+> 其它已安装软件按注册表找到 exe 启动并传入文件路径。可选 `keyword`，省略时按扩展名推断。
 
 **输入 Schema**
 
@@ -587,8 +587,7 @@ MCP 映射建议：
 错误：
 
 - `400104`：`path` 为空；
-- `500200`：文件不存在、无法推断软件、`keyword` 对应的软件尚不支持 COM 打开
-  （不会退化为启动进程），或 CorelDRAW COM `OpenDocument` 调用失败。
+- `500200`：文件不存在、无法推断软件，或软件 / COM / 便携包启动失败。
 
 ---
 
@@ -600,6 +599,7 @@ MCP 映射建议：
 | 类别 | 说明 | 关键字示例 |
 | --- | --- | --- |
 | COM | 通过 COM 接口打开（当前为 CorelDRAW） | `coreldraw`、`corel draw` |
+| 便携包 | 由 dytes 安装到 `apps/<name>` 后启动 GUI/CLI 并传入文件路径 | `cadcraft`、`deckcraft`、`designcraft`、`effectcraft`、`filmcraft`、`lightcraft`、`pdfcraft`、`photocraft`、`vectorcraft` |
 | 本地 exe | 按注册表安装信息启动，默认方式 | 任意已安装软件名 |
 
 此外，部署方可以把便携包登记到包索引中，并让本库按包名路由；包名与内容由部署方
@@ -625,8 +625,9 @@ MCP 映射建议：
 关键字匹配规则：去掉首尾空白后转小写，做**包含匹配**；同一关键字命中多个路由时
 按库内顺序取第一个。未命中的关键字仍按本地 exe 处理，因此不需要预先登记。
 
-`design_software_open` 在省略 `keyword` 时按文件扩展名推断（见 §4.4），但只有命中
-COM 路由（当前 CorelDRAW）才会真正通过 COM 打开，其它软件返回 `500200`。
+`design_software_open` 在省略 `keyword` 时按文件扩展名推断（见 §4.4），支持 CorelDRAW、
+ArtCraft 系便携包与本地已安装软件；扩展名无法唯一确定软件时（如通用格式）建议显式传
+`keyword`（workspace_lib 会按设计文件类型传入）。
 
 ---
 
@@ -726,7 +727,7 @@ let post_status: Symbol<unsafe extern "C" fn(*const c_char, *mut c_char) -> i32>
     unsafe { lib.get(b"post_status\0")? };
 
 let input = CString::new(r#"{"keyword":"illustrator"}"#)?;
-let mut out = vec![0 as c_char; 64 * 1024];
+let mut out = vec![0 as c_char; 1024 * 1024];
 let ret = unsafe { post_status(input.as_ptr(), out.as_mut_ptr()) };
 assert_eq!(ret, 0);
 
@@ -739,7 +740,7 @@ println!("{response}");
 
 ### 8.2 缓冲区
 
-- 固定分配 **64 KiB**（含结尾 NUL）；
+- 固定分配 **1 MiB**（含结尾 NUL）；
 - 返回 `-2` 时不要截断 JSON：扩容到 128 KiB 重试一次，仍失败则报内部错误；
 - 返回 `-1` 表示 `json_out` 为空指针，属于 server 编码错误。
 
@@ -796,10 +797,10 @@ MCP 本身没有取消机制时，超时后不要重复调用 `start`，以免�
 | 项目 | 值 |
 | --- | --- |
 | 发布名 | `designsoft_lib` |
-| crate / DLL 版本 | `1.0.10` |
+| crate / DLL 版本 | `1.0.11` |
 | 打包产物 | `target/release/designsoft.dll`（发布为 `designsoft_lib.dll`，安装到 `plugins/designsoft_lib/`） |
 | FFI 接口 | `post_info`、`post_start`、`post_status`、`post_open` |
-| 输出缓冲区契约 | 64 KiB，含结尾 NUL |
+| 输出缓冲区契约 | 1 MiB，含结尾 NUL |
 | MCP 协议 | 2025-06-18（stdio），工具/资源结构向下兼容 |
 | 平台 | 仅 Windows；非 Windows 编译为空 rlib |
 
@@ -821,7 +822,7 @@ MCP 本身没有取消机制时，超时后不要重复调用 `start`，以免�
 | `post_start` 返回 `500200` “线上没有找到…” | 包名/索引未发布 | 核对包索引 |
 | `post_status` 返回 `500200` “尚未下载” | 托管包未打开过 | 先调用 `start` |
 | `post_status` 始终“已安装但未启动” | CLI 程序启动后立即退出 | 预期行为 |
-| FFI 返回 `-2` | 响应超过 64 KiB | 扩容缓冲区；检查返回列表是否异常大 |
+| FFI 返回 `-2` | 响应超过 1 MiB | 扩容缓冲区；检查返回列表是否异常大 |
 | `design_software_start` 卡住 | CorelDRAW 弹窗/未响应，或下载慢 | 增大超时；检查网络与目标进程 |
 | 下载目录不在预期位置 | 宿主 CWD 不同 | 固定 MCP server 的 `current_dir` |
 
@@ -877,7 +878,7 @@ MCP 本身没有取消机制时，超时后不要重复调用 `start`，以免�
     },
     {
       "name": "design_software_open",
-      "description": "通过设计软件 COM 接口打开本地设计文件（当前 CorelDRAW OpenDocument）；不使用子进程。",
+      "description": "打开本地设计文件：CorelDRAW 走 COM OpenDocument；ArtCraft 系便携包与本地已安装软件启动入口并传入文件路径。",
       "inputSchema": {
         "type": "object",
         "properties": {

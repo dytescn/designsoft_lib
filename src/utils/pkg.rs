@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -159,10 +159,56 @@ pub struct PackageStatus {
 #[derive(Debug, Clone, Deserialize)]
 struct Manifest {
     version: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_export_names")]
     exports: HashMap<String, String>,
-    #[serde(default, rename = "platform-exports")]
+    #[serde(default, rename = "platform-exports", deserialize_with = "deserialize_platform_export_names")]
     platform_exports: HashMap<String, HashMap<String, String>>,
+}
+
+/// 导出项兼容两种写法：文件名字符串，或 `{ "file": "...", "sha256": "..." }` 对象。
+fn export_file_name(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .or_else(|| value.get("file").and_then(Value::as_str))
+}
+
+fn export_names(value: &Value) -> Result<HashMap<String, String>, String> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| "exports 必须是对象".to_string())?;
+    let mut out = HashMap::new();
+    for (key, entry) in map {
+        let name = export_file_name(entry)
+            .ok_or_else(|| format!("导出项 '{key}' 缺少 file 字段"))?;
+        out.insert(key.clone(), name.to_string());
+    }
+    Ok(out)
+}
+
+fn deserialize_export_names<'de, D>(deserializer: D) -> Result<HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    export_names(&value).map_err(serde::de::Error::custom)
+}
+
+fn deserialize_platform_export_names<'de, D>(
+    deserializer: D,
+) -> Result<HashMap<String, HashMap<String, String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    let map = value
+        .as_object()
+        .ok_or_else(|| serde::de::Error::custom("platform-exports 必须是对象"))?;
+    let mut out = HashMap::new();
+    for (platform, entries) in map {
+        let names = export_names(entries).map_err(serde::de::Error::custom)?;
+        out.insert(platform.clone(), names);
+    }
+    Ok(out)
 }
 
 /// 查询本地已安装包版本；未安装时返回 `Ok(None)`。
@@ -205,29 +251,58 @@ pub fn open_in_with(
     root: &Path,
     entry: Option<Entry>,
 ) -> Result<OpenedPackage, String> {
+    open_in_with_args(name, root, entry, &[])
+}
+
+/// 打开设计软件并把文件路径作为参数传给入口，用于打开设计文件。
+pub fn open_file_in(name: &str, root: &Path, file: &Path) -> Result<OpenedPackage, String> {
+    open_in_with_args(name, root, None, &[file])
+}
+
+fn open_in_with_args(
+    name: &str,
+    root: &Path,
+    entry: Option<Entry>,
+    args: &[&Path],
+) -> Result<OpenedPackage, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("软件包名不能为空".to_string());
     }
 
-    // 1. 由 dytes 保证包已安装 / 已更新
-    let skipped = install_with_dytes(root, name)?;
-
-    // 2. 读取本地清单并选择入口
     let package_dir = root.join(LOCAL_DIR).join(name);
-    let manifest = read_manifest(&package_dir)?;
-    let local = LocalPackage::from_manifest(name, &manifest, &current_platform())?;
-    let (resolved, file) = local.resolve_entry(entry)?;
-    let exe_path = package_dir.join(file);
-    if !exe_path.is_file() {
-        return Err(format!(
-            "软件包 '{name}' 的文件缺失: {}",
-            exe_path.display()
-        ));
-    }
+    let load_local = |entry: Option<Entry>| -> Result<(LocalPackage, Entry, String), String> {
+        let manifest = read_manifest(&package_dir)?;
+        let local = LocalPackage::from_manifest(name, &manifest, &current_platform())?;
+        let (resolved, file) = local.resolve_entry(entry)?;
+        let file = file.to_string();
+        let exe = package_dir.join(&file);
+        if !exe.is_file() {
+            return Err(format!("软件包 '{name}' 的文件缺失: {}", exe.display()));
+        }
+        Ok((local, resolved, file))
+    };
 
-    // 3. 启动
-    launch(&exe_path, &package_dir)?;
+    // 打开文件时若本地包已安装且入口文件存在，直接启动，避免等待 dytes 在线检查；
+    // 其余情况（未安装 / 缺文件，或普通启动）先由 dytes 确保安装 / 更新。
+    let (local, resolved, file, skipped) = if !args.is_empty() {
+        match load_local(entry) {
+            Ok((local, resolved, file)) => (local, resolved, file, true),
+            Err(_) => {
+                let skipped = install_with_dytes(root, name)?;
+                let (local, resolved, file) = load_local(entry)?;
+                (local, resolved, file, skipped)
+            }
+        }
+    } else {
+        let skipped = install_with_dytes(root, name)?;
+        let (local, resolved, file) = load_local(entry)?;
+        (local, resolved, file, skipped)
+    };
+    let exe_path = package_dir.join(&file);
+
+    // 3. 启动（有文件参数时一并传给软件入口）
+    launch(&exe_path, &package_dir, args)?;
 
     Ok(OpenedPackage {
         name: name.to_string(),
@@ -380,9 +455,18 @@ fn current_platform() -> String {
         .unwrap_or_else(|| std::env::consts::OS.to_string())
 }
 
-fn launch(exe_path: &Path, workdir: &Path) -> Result<(), String> {
-    Command::new(exe_path)
-        .current_dir(workdir)
+fn launch(exe_path: &Path, workdir: &Path, args: &[&Path]) -> Result<(), String> {
+    let mut command = Command::new(exe_path);
+    command.current_dir(workdir);
+    for arg in args {
+        command.arg(arg);
+    }
+    // 不让被启动的 GUI 子进程继承调用方的标准输入输出句柄，避免宿主管道等待子进程退出。
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
         .spawn()
         .map_err(|error| format!("启动 {} 失败: {error}", exe_path.display()))?;
     Ok(())
@@ -399,6 +483,30 @@ mod tests {
             exports: HashMap::from([("./demo.dll".to_string(), "demo.dll".to_string())]),
             platform_exports: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn parses_string_and_object_form_exports() {
+        let text = r#"{
+            "version": "0.22.1",
+            "exports": {"./app.js": {"file": "app.js", "sha256": "x"}},
+            "platform-exports": {
+                "windows": {
+                    "./target/release/demo.exe": {"file": "demo.exe", "sha256": "y"},
+                    "./target/release/demo-cli.exe": "demo-cli.exe"
+                }
+            }
+        }"#;
+        let manifest: Manifest = serde_json::from_str(text).unwrap();
+        assert_eq!(manifest.exports["./app.js"], "app.js");
+        assert_eq!(
+            manifest.platform_exports["windows"]["./target/release/demo.exe"],
+            "demo.exe"
+        );
+        assert_eq!(
+            manifest.platform_exports["windows"]["./target/release/demo-cli.exe"],
+            "demo-cli.exe"
+        );
     }
 
     #[test]

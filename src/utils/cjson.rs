@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::ffi::{c_char, c_int};
 
 /// 输出缓冲区的最小容量（字节，含结尾 NUL）。
-pub const OUTPUT_BUFFER_CAPACITY: usize = 64 * 1024;
+pub const OUTPUT_BUFFER_CAPACITY: usize = 1024 * 1024;
 
 /// 写入成功。
 pub const WRITE_OK: c_int = 0;

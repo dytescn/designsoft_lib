@@ -54,7 +54,7 @@ fn test_open_status_close_coreldraw() {
 #[ignore = "会启动并显示 CorelDRAW"]
 fn test_post_start_opens_coreldraw_via_cdrsdk() {
     let request = CString::new(r#"{"keyword":"CorelDRAW"}"#).expect("请求 JSON");
-    let mut output = vec![0 as c_char; 64 * 1024];
+    let mut output = vec![0 as c_char; 1024 * 1024];
 
     let ret = post_start(request.as_ptr(), output.as_mut_ptr());
     assert_eq!(ret, 0, "post_start 应写入合法 JSON");
